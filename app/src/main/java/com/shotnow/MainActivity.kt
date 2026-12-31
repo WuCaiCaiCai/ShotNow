@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.shotnow.settings.ThemeColors
+import com.shotnow.storage.ScreenshotSaver
 import com.shotnow.ui.MainScreen
 import com.shotnow.ui.MainViewModel
 import com.shotnow.ui.theme.ShotNowTheme
@@ -53,6 +54,22 @@ class MainActivity : ComponentActivity() {
                     viewModel.refresh()
                 }
 
+                val directoryPickerLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocumentTree(),
+                ) { uri ->
+                    if (uri != null) {
+                        val ok = viewModel.setCustomSaveDir(uri)
+                        scope.launch {
+                            if (ok) {
+                                val label = ScreenshotSaver.formatTreeUriDisplayName(uri.toString())
+                                snackbarHostState.showSnackbar("保存目录已设为 $label")
+                            } else {
+                                snackbarHostState.showSnackbar("无法获取该目录的写入权限，请重试")
+                            }
+                        }
+                    }
+                }
+
                 val lifecycleOwner = this@MainActivity
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -79,16 +96,16 @@ class MainActivity : ComponentActivity() {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }
 
-                val command =
-                    "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+                val requestNotifications = {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
 
-                MainScreen(
-                    state = state,
-                    command = command,
-                    snackbarHostState = snackbarHostState,
-                    onToggleBall = {
+                val toggleWithPermissions: (Boolean, () -> Unit, () -> Unit, Boolean) -> Unit =
+                    { currentlyRunning, startAction, stopAction, checkSaveDir ->
                         when {
-                            state.running -> viewModel.stopBall()
+                            currentlyRunning -> stopAction()
                             !state.overlayGranted -> {
                                 openOverlaySettings()
                                 scope.launch {
@@ -104,24 +121,62 @@ class MainActivity : ComponentActivity() {
                             }
 
                             else -> {
-                                if (Build.VERSION.SDK_INT >= 33 &&
-                                    !state.notificationsGranted
-                                ) {
+                                if (Build.VERSION.SDK_INT >= 33 && !state.notificationsGranted) {
                                     notificationLauncher.launch(
                                         Manifest.permission.POST_NOTIFICATIONS,
                                     )
                                 }
-                                viewModel.startBall()
+                                startAction()
+                                if (checkSaveDir && state.saveDirUri != null && !state.saveDirPermissionValid) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("自定义保存目录权限已失效，请重新选择或恢复默认")
+                                    }
+                                }
                             }
                         }
+                    }
+
+                val command =
+                    "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+
+                MainScreen(
+                    state = state,
+                    command = command,
+                    snackbarHostState = snackbarHostState,
+                    onToggleRegionBall = {
+                        toggleWithPermissions(
+                            state.regionBallRunning,
+                            viewModel::startRegionBall,
+                            viewModel::stopRegionBall,
+                            false,
+                        )
+                    },
+                    onToggleFullscreenBall = {
+                        toggleWithPermissions(
+                            state.fullscreenBallRunning,
+                            viewModel::startFullscreenBall,
+                            viewModel::stopFullscreenBall,
+                            true,
+                        )
                     },
                     onBallSize = viewModel::setBallSize,
                     onBallOpacity = viewModel::setBallOpacity,
                     onThemeColor = viewModel::setThemeId,
+                    onPickSaveDir = {
+                        val initialUri = state.saveDirUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        directoryPickerLauncher.launch(initialUri)
+                    },
+                    onResetSaveDir = {
+                        viewModel.resetSaveDir()
+                        scope.launch {
+                            snackbarHostState.showSnackbar("已恢复默认目录 ${ScreenshotSaver.DEFAULT_DISPLAY_PATH}")
+                        }
+                    },
                     onSPenOnly = viewModel::setSPenOnly,
                     onAutoRepairToggle = viewModel::setAutoRepairEnabled,
                     onOpenOverlay = openOverlaySettings,
                     onOpenAccessibility = openAccessibilitySettings,
+                    onRequestNotifications = requestNotifications,
                     onCopyCommand = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         clipboard.setPrimaryClip(ClipData.newPlainText("ShotNow", command))

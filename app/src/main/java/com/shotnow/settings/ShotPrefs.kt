@@ -9,6 +9,7 @@ object ShotPrefs {
     private const val KEY_AUTO_REPAIR = "auto_repair_enabled"
     private const val KEY_THEME = "theme_id"
     private const val KEY_BALL_OPACITY = "ball_opacity_percent"
+    private const val KEY_SAVE_DIR_URI = "save_dir_uri"
 
     const val DEFAULT_BALL_SIZE = 44
     const val MIN_BALL_SIZE = 32
@@ -60,5 +61,18 @@ object ShotPrefs {
         prefs(context).edit()
             .putInt(KEY_BALL_OPACITY, value.coerceIn(MIN_BALL_OPACITY, MAX_BALL_OPACITY))
             .apply()
+    }
+
+    fun saveDirUri(context: Context): String? =
+        prefs(context).getString(KEY_SAVE_DIR_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun setSaveDirUri(context: Context, uri: String?) {
+        val editor = prefs(context).edit()
+        if (uri.isNullOrBlank()) {
+            editor.remove(KEY_SAVE_DIR_URI)
+        } else {
+            editor.putString(KEY_SAVE_DIR_URI, uri)
+        }
+        editor.apply()
     }
 }

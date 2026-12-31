@@ -1,5 +1,6 @@
 package com.shotnow.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -57,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -67,9 +70,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shotnow.overlay.BallMode
 import com.shotnow.settings.ShotPrefs
 import com.shotnow.settings.ThemeColors
 import com.shotnow.ui.theme.CardWhite
@@ -90,14 +95,18 @@ fun MainScreen(
     state: MainUiState,
     command: String,
     snackbarHostState: SnackbarHostState,
-    onToggleBall: () -> Unit,
+    onToggleRegionBall: () -> Unit,
+    onToggleFullscreenBall: () -> Unit,
     onBallSize: (Int) -> Unit,
     onBallOpacity: (Int) -> Unit,
     onThemeColor: (String) -> Unit,
+    onPickSaveDir: () -> Unit,
+    onResetSaveDir: () -> Unit,
     onSPenOnly: (Boolean) -> Unit,
     onAutoRepairToggle: (Boolean) -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onCopyCommand: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -129,16 +138,24 @@ fun MainScreen(
                     state = state,
                     shownSize = sizePreview.roundToInt(),
                     shownOpacity = opacityPreview.roundToInt(),
-                    onToggleBall = onToggleBall,
+                    onToggleRegionBall = onToggleRegionBall,
+                    onToggleFullscreenBall = onToggleFullscreenBall,
                     onSizeChange = { sizePreview = it },
                     onSizeCommit = { onBallSize(sizePreview.roundToInt()) },
                 )
-                SectionLabel("服务")
+                SectionLabel("服务与权限")
                 ServiceSection(
                     state = state,
                     onOpenAccessibility = onOpenAccessibility,
                     onOpenOverlay = onOpenOverlay,
+                    onRequestNotifications = onRequestNotifications,
                     onShowRepair = { showRepair = true },
+                )
+                SectionLabel("全屏保存")
+                SaveSection(
+                    state = state,
+                    onPickSaveDir = onPickSaveDir,
+                    onResetSaveDir = onResetSaveDir,
                 )
                 SectionLabel("外观")
                 AppearanceSection(
@@ -185,7 +202,7 @@ private fun Header(state: MainUiState) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "悬浮球截图工具",
+                text = "双悬浮球截图工具",
                 style = MaterialTheme.typography.bodySmall,
                 color = Muted,
             )
@@ -197,10 +214,11 @@ private fun Header(state: MainUiState) {
 @Composable
 private fun StatusPill(state: MainUiState) {
     val (label, color) = when {
-        state.running && !state.accessibilityConnected ->
+        state.anyRunning && !state.accessibilityConnected ->
             if (state.accessibilityEnabled) "连接中" to Warning else "待修复" to Warning
 
-        state.running -> "运行中" to Success
+        state.regionBallRunning && state.fullscreenBallRunning -> "双球运行中" to Success
+        state.anyRunning -> "运行中" to Success
         else -> "未运行" to Faint
     }
 
@@ -229,7 +247,8 @@ private fun BallCard(
     state: MainUiState,
     shownSize: Int,
     shownOpacity: Int,
-    onToggleBall: () -> Unit,
+    onToggleRegionBall: () -> Unit,
+    onToggleFullscreenBall: () -> Unit,
     onSizeChange: (Float) -> Unit,
     onSizeCommit: () -> Unit,
 ) {
@@ -241,28 +260,27 @@ private fun BallCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BallPreview(shownSize, shownOpacity)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "悬浮球",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Ink,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "点一下球，拖出矩形",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Muted,
-                    )
-                }
-                Switch(
-                    checked = state.running,
-                    onCheckedChange = { onToggleBall() },
-                    colors = shotSwitchColors(),
-                )
-            }
+            BallToggleRow(
+                mode = BallMode.REGION,
+                title = "区域截图悬浮球",
+                subtitle = "点一下球，拖出矩形自动复制",
+                checked = state.regionBallRunning,
+                shownSize = shownSize,
+                shownOpacity = shownOpacity,
+                onToggle = onToggleRegionBall,
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Divider)
+
+            BallToggleRow(
+                mode = BallMode.FULLSCREEN,
+                title = "全屏截图悬浮球",
+                subtitle = "点一下球，立即全屏截图并保存",
+                checked = state.fullscreenBallRunning,
+                shownSize = shownSize,
+                shownOpacity = shownOpacity,
+                onToggle = onToggleFullscreenBall,
+            )
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Divider)
 
@@ -294,18 +312,58 @@ private fun BallCard(
 }
 
 @Composable
-private fun BallPreview(sizeDp: Int, opacityPercent: Int) {
+private fun BallToggleRow(
+    mode: BallMode,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    shownSize: Int,
+    shownOpacity: Int,
+    onToggle: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BallPreview(shownSize, shownOpacity, mode)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Ink,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = shotSwitchColors(),
+        )
+    }
+}
+
+@Composable
+private fun BallPreview(sizeDp: Int, opacityPercent: Int, mode: BallMode) {
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
     Canvas(
         Modifier
-            .size(76.dp)
+            .size(64.dp)
             .alpha(opacityPercent.coerceIn(20, 100) / 100f),
     ) {
         val limit = min(size.width, size.height) - 8.dp.toPx()
         val visible = sizeDp.dp.toPx().coerceAtMost(limit)
         val radius = visible / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
+        val stroke = Stroke(
+            width = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
 
         drawCircle(color = accent, radius = radius, center = center)
         drawCircle(
@@ -315,34 +373,49 @@ private fun BallPreview(sizeDp: Int, opacityPercent: Int) {
             style = Stroke(width = 1.5.dp.toPx()),
         )
 
-        val half = radius * 0.40f
-        val arm = half * 0.58f
-        val glyph = Path().apply {
-            moveTo(center.x - half, center.y - half + arm)
-            lineTo(center.x - half, center.y - half)
-            lineTo(center.x - half + arm, center.y - half)
+        when (mode) {
+            BallMode.REGION -> {
+                val half = radius * 0.40f
+                val arm = half * 0.58f
+                val glyph = Path().apply {
+                    moveTo(center.x - half, center.y - half + arm)
+                    lineTo(center.x - half, center.y - half)
+                    lineTo(center.x - half + arm, center.y - half)
 
-            moveTo(center.x + half - arm, center.y - half)
-            lineTo(center.x + half, center.y - half)
-            lineTo(center.x + half, center.y - half + arm)
+                    moveTo(center.x + half - arm, center.y - half)
+                    lineTo(center.x + half, center.y - half)
+                    lineTo(center.x + half, center.y - half + arm)
 
-            moveTo(center.x + half, center.y + half - arm)
-            lineTo(center.x + half, center.y + half)
-            lineTo(center.x + half - arm, center.y + half)
+                    moveTo(center.x + half, center.y + half - arm)
+                    lineTo(center.x + half, center.y + half)
+                    lineTo(center.x + half - arm, center.y + half)
 
-            moveTo(center.x - half + arm, center.y + half)
-            lineTo(center.x - half, center.y + half)
-            lineTo(center.x - half, center.y + half - arm)
+                    moveTo(center.x - half + arm, center.y + half)
+                    lineTo(center.x - half, center.y + half)
+                    lineTo(center.x - half, center.y + half - arm)
+                }
+                drawPath(path = glyph, color = onAccent, style = stroke)
+            }
+
+            BallMode.FULLSCREEN -> {
+                val halfW = radius * 0.44f
+                val halfH = radius * 0.34f
+                val corner = radius * 0.14f
+                drawRoundRect(
+                    color = onAccent,
+                    topLeft = Offset(center.x - halfW, center.y - halfH),
+                    size = Size(halfW * 2f, halfH * 2f),
+                    cornerRadius = CornerRadius(corner, corner),
+                    style = stroke,
+                )
+                drawCircle(
+                    color = onAccent,
+                    radius = radius * 0.15f,
+                    center = center,
+                    style = stroke,
+                )
+            }
         }
-        drawPath(
-            path = glyph,
-            color = onAccent,
-            style = Stroke(
-                width = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
     }
 }
 
@@ -351,6 +424,7 @@ private fun ServiceSection(
     state: MainUiState,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onShowRepair: () -> Unit,
 ) {
     Column {
@@ -375,6 +449,15 @@ private fun ServiceSection(
             dotColor = if (state.overlayGranted) Success else Faint,
             onClick = if (state.overlayGranted) null else onOpenOverlay,
         )
+        if (Build.VERSION.SDK_INT >= 33) {
+            HorizontalDivider(color = Divider)
+            SettingRow(
+                title = "通知权限",
+                value = if (state.notificationsGranted) "已授予" else "未授予",
+                dotColor = if (state.notificationsGranted) Success else Faint,
+                onClick = if (state.notificationsGranted) null else onRequestNotifications,
+            )
+        }
         HorizontalDivider(color = Divider)
         SettingRow(
             title = "自动修复",
@@ -382,6 +465,84 @@ private fun ServiceSection(
             dotColor = if (state.autoRepairGranted) Success else Faint,
             onClick = if (state.autoRepairGranted) null else onShowRepair,
         )
+    }
+}
+
+@Composable
+private fun SaveSection(
+    state: MainUiState,
+    onPickSaveDir: () -> Unit,
+    onResetSaveDir: () -> Unit,
+) {
+    val isCustom = state.saveDirUri != null
+    val subtitle = when {
+        !isCustom -> "${state.saveDirLabel}（默认）"
+        state.saveDirPermissionValid -> state.saveDirLabel
+        else -> "${state.saveDirLabel}（权限已失效，请重新选择）"
+    }
+    val dotColor = when {
+        !isCustom -> Success
+        state.saveDirPermissionValid -> Success
+        else -> Warning
+    }
+
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable { onPickSaveDir() }
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "保存目录",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isCustom && !state.saveDirPermissionValid) Warning else Muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "选择",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Faint,
+            )
+        }
+
+        if (isCustom) {
+            HorizontalDivider(color = Divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onResetSaveDir() }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "恢复默认目录（Pictures/ShotNow）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 }
 
@@ -521,7 +682,7 @@ private fun BehaviorSection(
     Column {
         SwitchRow(
             title = "仅 S Pen 框选",
-            subtitle = "只识别 S Pen，忽略手指和手掌误触",
+            subtitle = "区域截图时只识别 S Pen，忽略手指和手掌误触",
             checked = state.sPenOnly,
             enabled = true,
             onCheckedChange = onSPenOnly,
@@ -575,17 +736,19 @@ private fun BehaviorSection(
             ) {
                 Column(Modifier.padding(bottom = 12.dp)) {
                     Text(
-                        text = "1. 点一下悬浮球",
+                        text = "· 区域截图球：点球 → 拖出矩形 → 松手自动复制到剪贴板",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                     )
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "2. 屏幕变灰后拖出矩形",
+                        text = "· 全屏截图球：点球立即截取全屏并保存到指定目录（默认 Pictures/ShotNow）",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                     )
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "3. 松手，图片已复制到剪贴板",
+                        text = "· 两个悬浮球可独立开启或同时使用，截图时会自动隐藏所有悬浮球",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                     )
@@ -758,7 +921,8 @@ private fun MainScreenPreview() {
     ShotNowTheme {
         MainScreen(
             state = MainUiState(
-                running = true,
+                regionBallRunning = true,
+                fullscreenBallRunning = true,
                 overlayGranted = true,
                 accessibilityEnabled = true,
                 accessibilityConnected = true,
@@ -772,14 +936,18 @@ private fun MainScreenPreview() {
             ),
             command = "adb shell pm grant com.shotnow android.permission.WRITE_SECURE_SETTINGS",
             snackbarHostState = remember { SnackbarHostState() },
-            onToggleBall = {},
+            onToggleRegionBall = {},
+            onToggleFullscreenBall = {},
             onBallSize = {},
             onBallOpacity = {},
             onThemeColor = {},
+            onPickSaveDir = {},
+            onResetSaveDir = {},
             onSPenOnly = {},
             onAutoRepairToggle = {},
             onOpenOverlay = {},
             onOpenAccessibility = {},
+            onRequestNotifications = {},
             onCopyCommand = {},
             onRefresh = {},
         )

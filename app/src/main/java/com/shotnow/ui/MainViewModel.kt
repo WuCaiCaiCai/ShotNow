@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -14,13 +15,16 @@ import com.shotnow.settings.AccessibilityRepair
 import com.shotnow.settings.ShotPrefs
 import com.shotnow.settings.ThemeColors
 import com.shotnow.state.AppState
+import com.shotnow.storage.ScreenshotSaver
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class MainUiState(
-    val running: Boolean = false,
+    val regionBallRunning: Boolean = false,
+    val fullscreenBallRunning: Boolean = false,
     val overlayGranted: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val accessibilityConnected: Boolean = false,
@@ -32,17 +36,29 @@ data class MainUiState(
     val themeId: String = ThemeColors.default.id,
     val versionName: String = "",
     val notificationsGranted: Boolean = true,
-)
+    val saveDirUri: String? = null,
+    val saveDirLabel: String = ScreenshotSaver.DEFAULT_DISPLAY_PATH,
+    val saveDirPermissionValid: Boolean = true,
+) {
+    val anyRunning: Boolean
+        get() = regionBallRunning || fullscreenBallRunning
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(MainUiState(versionName = readVersion()))
     val uiState = _uiState.asStateFlow()
+    private var repairingAccessibility = false
 
     init {
         viewModelScope.launch {
-            AppState.running.collect { running ->
-                _uiState.update { it.copy(running = running) }
+            AppState.regionBallRunning.collect { running ->
+                _uiState.update { it.copy(regionBallRunning = running) }
+            }
+        }
+        viewModelScope.launch {
+            AppState.fullscreenBallRunning.collect { running ->
+                _uiState.update { it.copy(fullscreenBallRunning = running) }
             }
         }
         viewModelScope.launch {
@@ -59,15 +75,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val autoRepairEnabled = ShotPrefs.autoRepairEnabled(app)
 
         if (autoRepairGranted && autoRepairEnabled && !AppState.accessibilityConnected.value) {
-            AccessibilityRepair.ensureEnabled(app)
+            triggerAccessibilityRepair(app)
         }
 
         val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
+        val saveDirUri = ShotPrefs.saveDirUri(app)
+        val saveDirLabel = ScreenshotSaver.formatTreeUriDisplayName(saveDirUri)
+        val saveDirValid = ScreenshotSaver.hasPersistedWritePermission(app, saveDirUri)
+
         _uiState.value = MainUiState(
-            running = AppState.running.value,
+            regionBallRunning = AppState.regionBallRunning.value,
+            fullscreenBallRunning = AppState.fullscreenBallRunning.value,
             overlayGranted = Settings.canDrawOverlays(app),
             accessibilityEnabled = AccessibilityRepair.isReady(app),
             accessibilityConnected = AppState.accessibilityConnected.value,
@@ -79,24 +100,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             themeId = ShotPrefs.themeId(app),
             versionName = readVersion(),
             notificationsGranted = notificationsGranted,
+            saveDirUri = saveDirUri,
+            saveDirLabel = saveDirLabel,
+            saveDirPermissionValid = saveDirValid,
         )
     }
 
-    fun startBall() {
-        if (AppState.running.value) return
+    fun startRegionBall() {
+        if (AppState.regionBallRunning.value) return
         val app = getApplication<Application>()
         runCatching {
             ContextCompat.startForegroundService(
                 app,
                 Intent(app, FloatingBallService::class.java)
-                    .setAction(FloatingBallService.ACTION_START),
+                    .setAction(FloatingBallService.ACTION_START_REGION),
             )
         }
     }
 
-    fun stopBall() {
+    fun stopRegionBall() {
         val app = getApplication<Application>()
-        app.stopService(Intent(app, FloatingBallService::class.java))
+        runCatching {
+            app.startService(
+                Intent(app, FloatingBallService::class.java)
+                    .setAction(FloatingBallService.ACTION_STOP_REGION),
+            )
+        }
+    }
+
+    fun startFullscreenBall() {
+        if (AppState.fullscreenBallRunning.value) return
+        val app = getApplication<Application>()
+        runCatching {
+            ContextCompat.startForegroundService(
+                app,
+                Intent(app, FloatingBallService::class.java)
+                    .setAction(FloatingBallService.ACTION_START_FULLSCREEN),
+            )
+        }
+    }
+
+    fun stopFullscreenBall() {
+        val app = getApplication<Application>()
+        runCatching {
+            app.startService(
+                Intent(app, FloatingBallService::class.java)
+                    .setAction(FloatingBallService.ACTION_STOP_FULLSCREEN),
+            )
+        }
+    }
+
+    fun setCustomSaveDir(treeUri: Uri): Boolean {
+        val app = getApplication<Application>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val persisted = runCatching {
+            app.contentResolver.takePersistableUriPermission(treeUri, flags)
+            true
+        }.getOrDefault(false)
+        if (!persisted) return false
+
+        val oldUri = ShotPrefs.saveDirUri(app)
+        if (!oldUri.isNullOrBlank() && oldUri != treeUri.toString()) {
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(Uri.parse(oldUri), flags)
+            }
+        }
+
+        val uriStr = treeUri.toString()
+        ShotPrefs.setSaveDirUri(app, uriStr)
+        _uiState.update {
+            it.copy(
+                saveDirUri = uriStr,
+                saveDirLabel = ScreenshotSaver.formatTreeUriDisplayName(uriStr),
+                saveDirPermissionValid = ScreenshotSaver.hasPersistedWritePermission(app, uriStr),
+            )
+        }
+        return true
+    }
+
+    fun resetSaveDir() {
+        val app = getApplication<Application>()
+        val oldUri = ShotPrefs.saveDirUri(app)
+        if (!oldUri.isNullOrBlank()) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(Uri.parse(oldUri), flags)
+            }
+        }
+        ShotPrefs.setSaveDirUri(app, null)
+        _uiState.update {
+            it.copy(
+                saveDirUri = null,
+                saveDirLabel = ScreenshotSaver.DEFAULT_DISPLAY_PATH,
+                saveDirPermissionValid = true,
+            )
+        }
     }
 
     fun setBallSize(size: Int) {
@@ -107,7 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ballSizeDp = size.coerceIn(ShotPrefs.MIN_BALL_SIZE, ShotPrefs.MAX_BALL_SIZE),
             )
         }
-        if (AppState.running.value) {
+        if (AppState.anyBallRunning) {
             runCatching {
                 app.startService(
                     Intent(app, FloatingBallService::class.java)
@@ -145,7 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun notifyBallAppearance() {
-        if (!AppState.running.value) return
+        if (!AppState.anyBallRunning) return
         val app = getApplication<Application>()
         runCatching {
             app.startService(
@@ -158,6 +256,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoRepairEnabled(value: Boolean) {
         ShotPrefs.setAutoRepairEnabled(getApplication(), value)
         _uiState.update { it.copy(autoRepairEnabled = value) }
+    }
+
+    private fun triggerAccessibilityRepair(app: Application) {
+        if (repairingAccessibility) return
+        repairingAccessibility = true
+        viewModelScope.launch {
+            try {
+                if (AccessibilityRepair.isServiceRegistered(app)) {
+                    AccessibilityRepair.removeService(app)
+                    delay(400)
+                }
+                AccessibilityRepair.ensureEnabled(app)
+                delay(1200)
+                if (!AppState.accessibilityConnected.value) {
+                    AccessibilityRepair.removeService(app)
+                    AccessibilityRepair.setGlobalEnabled(app, false)
+                    delay(400)
+                    AccessibilityRepair.ensureEnabled(app)
+                    AccessibilityRepair.setGlobalEnabled(app, true)
+                    delay(1200)
+                }
+            } finally {
+                repairingAccessibility = false
+                _uiState.update {
+                    it.copy(
+                        accessibilityEnabled = AccessibilityRepair.isReady(app),
+                        accessibilityConnected = AppState.accessibilityConnected.value,
+                    )
+                }
+            }
+        }
     }
 
     private fun readVersion(): String {

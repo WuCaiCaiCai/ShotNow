@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Point
+import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -14,6 +15,11 @@ import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.min
 
+enum class BallMode {
+    REGION,
+    FULLSCREEN,
+}
+
 /**
  * A compact floating ball. Tap = start capture; drag = move.
  * The visible circle is inset from the touch window so it stays comfortable
@@ -21,6 +27,7 @@ import kotlin.math.min
  */
 class FloatingBallView(
     context: Context,
+    private val mode: BallMode,
     private val params: WindowManager.LayoutParams,
     private val boundsProvider: () -> Point,
     private val onMoved: (Int, Int) -> Unit,
@@ -55,6 +62,10 @@ class FloatingBallView(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rectF = RectF()
 
     init {
         alpha = this.opacityPercent / 100f
@@ -76,10 +87,18 @@ class FloatingBallView(
 
         fillPaint.color = accentColor
         glyphPaint.color = onAccentColor
+        glyphFillPaint.color = onAccentColor
 
         canvas.drawCircle(cx, cy, radius, fillPaint)
         canvas.drawCircle(cx, cy, radius, rimPaint)
 
+        when (mode) {
+            BallMode.REGION -> drawRegionGlyph(canvas, cx, cy, radius)
+            BallMode.FULLSCREEN -> drawFullscreenGlyph(canvas, cx, cy, radius)
+        }
+    }
+
+    private fun drawRegionGlyph(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         val half = radius * 0.40f
         val arm = half * 0.58f
         val path = Path().apply {
@@ -100,6 +119,16 @@ class FloatingBallView(
             lineTo(cx - half, cy + half - arm)
         }
         canvas.drawPath(path, glyphPaint)
+    }
+
+    private fun drawFullscreenGlyph(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        // Minimalist camera / full-frame capture icon: rounded frame + center shutter circle.
+        val halfW = radius * 0.44f
+        val halfH = radius * 0.34f
+        val corner = radius * 0.14f
+        rectF.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        canvas.drawRoundRect(rectF, corner, corner, glyphPaint)
+        canvas.drawCircle(cx, cy, radius * 0.15f, glyphPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
