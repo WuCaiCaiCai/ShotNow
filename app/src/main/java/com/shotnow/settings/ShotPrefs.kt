@@ -10,6 +10,7 @@ object ShotPrefs {
     private const val KEY_THEME = "theme_id"
     private const val KEY_BALL_OPACITY = "ball_opacity_percent"
     private const val KEY_SAVE_DIR_URI = "save_dir_uri"
+    private const val KEY_FULLSCREEN_EDIT = "fullscreen_edit_before_save"
 
     const val DEFAULT_BALL_SIZE = 44
     const val MIN_BALL_SIZE = 32
@@ -74,5 +75,12 @@ object ShotPrefs {
             editor.putString(KEY_SAVE_DIR_URI, uri)
         }
         editor.apply()
+    }
+
+    fun fullscreenEditBeforeSave(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FULLSCREEN_EDIT, false)
+
+    fun setFullscreenEditBeforeSave(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FULLSCREEN_EDIT, value).apply()
     }
 }

@@ -31,6 +31,7 @@ import com.shotnow.capture.ShotAccessibilityService
 import com.shotnow.clipboard.ClipboardHelper
 import com.shotnow.overlay.BallMode
 import com.shotnow.overlay.FloatingBallView
+import com.shotnow.overlay.FullscreenEditorOverlay
 import com.shotnow.overlay.FullscreenFeedbackOverlay
 import com.shotnow.overlay.SelectionOverlay
 import com.shotnow.settings.AccessibilityRepair
@@ -83,6 +84,7 @@ class FloatingBallService : Service() {
 
     private var selectionOverlay: SelectionOverlay? = null
     private var fullscreenFeedbackOverlay: FullscreenFeedbackOverlay? = null
+    private var fullscreenEditorOverlay: FullscreenEditorOverlay? = null
     private var captureController: ScreenCaptureController? = null
     private var state = State.IDLE
     private var pendingMode: BallMode = BallMode.REGION
@@ -93,6 +95,8 @@ class FloatingBallService : Service() {
             if (state == State.SELECTING) {
                 selectionOverlay?.dismiss()
                 selectionOverlay = null
+                fullscreenEditorOverlay?.dismiss()
+                fullscreenEditorOverlay = null
                 restoreIdle()
                 toast("屏幕方向改变，已取消本次截图")
             } else if (state == State.PROCESSING && pendingMode == BallMode.FULLSCREEN) {
@@ -200,6 +204,10 @@ class FloatingBallService : Service() {
         if (slot.mode == BallMode.REGION && state == State.SELECTING) {
             selectionOverlay?.dismiss()
             selectionOverlay = null
+            restoreIdle()
+        } else if (slot.mode == BallMode.FULLSCREEN && state == State.SELECTING) {
+            fullscreenEditorOverlay?.dismiss()
+            fullscreenEditorOverlay = null
             restoreIdle()
         }
         syncRunningState()
@@ -463,8 +471,10 @@ class FloatingBallService : Service() {
             return
         }
 
-        // Dismiss any active feedback overlay and hide ALL floating balls so none appear in the screenshot.
+        // Dismiss any active overlays and hide ALL floating balls so none appear in the screenshot.
         fullscreenFeedbackOverlay?.dismiss()
+        fullscreenEditorOverlay?.dismiss()
+        fullscreenEditorOverlay = null
         setAllBallsVisible(false)
 
         mainHandler.postDelayed({
@@ -485,6 +495,11 @@ class FloatingBallService : Service() {
     }
 
     private fun handleFullscreenCapture(bitmap: Bitmap) {
+        if (ShotPrefs.fullscreenEditBeforeSave(this)) {
+            showFullscreenEditor(bitmap)
+            return
+        }
+
         state = State.PROCESSING
 
         // Start feedback animation immediately on the main thread; restore floating balls right after flash.
@@ -501,15 +516,124 @@ class FloatingBallService : Service() {
         )
 
         // Save full-resolution PNG in background.
+        saveFullscreenBitmap(bitmap, cropRect = null, restoreOnComplete = false)
+    }
+
+    private fun showFullscreenEditor(bitmap: Bitmap) {
+        state = State.SELECTING
+        val palette = ThemeColors.byId(ShotPrefs.themeId(this))
+        val editor = FullscreenEditorOverlay(this, windowManager)
+        fullscreenEditorOverlay = editor
+        try {
+            editor.show(
+                bitmap = bitmap,
+                accentColor = palette.accent,
+                onAccentColor = palette.onAccent,
+                onSave = { cropRect ->
+                    fullscreenEditorOverlay = null
+                    state = State.PROCESSING
+                    saveFullscreenBitmap(bitmap, cropRect = cropRect, restoreOnComplete = true)
+                },
+                onCopy = { cropRect ->
+                    copyFullscreenToClipboard(bitmap, cropRect)
+                },
+                onDelete = {
+                    fullscreenEditorOverlay = null
+                    toast("已删除截图")
+                    restoreIdle()
+                },
+            )
+        } catch (t: Throwable) {
+            fullscreenEditorOverlay = null
+            restoreIdle()
+            toast("无法打开编辑栏：${t.message}")
+        }
+    }
+
+    private fun saveFullscreenBitmap(
+        source: Bitmap,
+        cropRect: Rect?,
+        restoreOnComplete: Boolean,
+    ) {
         val customDirUri = ShotPrefs.saveDirUri(this)
         ioExecutor.execute {
-            val saveResult = ScreenshotSaver.saveFullscreen(this, bitmap, customDirUri)
+            val target = if (cropRect != null) {
+                runCatching {
+                    Bitmap.createBitmap(
+                        source,
+                        cropRect.left,
+                        cropRect.top,
+                        cropRect.width(),
+                        cropRect.height(),
+                    )
+                }.getOrNull()
+            } else {
+                source
+            }
+
+            if (target == null) {
+                mainHandler.post {
+                    if (destroying) return@post
+                    toast("裁剪失败")
+                    if (restoreOnComplete) restoreIdle()
+                }
+                return@execute
+            }
+
+            val saveResult = ScreenshotSaver.saveFullscreen(this, target, customDirUri)
             mainHandler.post {
                 if (destroying) return@post
                 if (saveResult.success) {
                     toast("已保存到 ${saveResult.displayLocation}")
                 } else {
                     toast(saveResult.errorMessage ?: "保存截图失败")
+                }
+                if (restoreOnComplete) restoreIdle()
+            }
+        }
+    }
+
+    private fun copyFullscreenToClipboard(source: Bitmap, cropRect: Rect?) {
+        ioExecutor.execute {
+            val target = if (cropRect != null) {
+                runCatching {
+                    Bitmap.createBitmap(
+                        source,
+                        cropRect.left,
+                        cropRect.top,
+                        cropRect.width(),
+                        cropRect.height(),
+                    )
+                }.getOrNull()
+            } else {
+                source
+            }
+
+            if (target == null) {
+                mainHandler.post {
+                    if (!destroying) toast("裁剪失败")
+                }
+                return@execute
+            }
+
+            val directory = File(cacheDir, "shots").apply { mkdirs() }
+            val name = UUID.randomUUID().toString().replace("-", "")
+            val file = File(directory, "$name.png")
+            val saved = try {
+                FileOutputStream(file).use { output ->
+                    target.compress(Bitmap.CompressFormat.PNG, 100, output)
+                }
+            } catch (t: Throwable) {
+                false
+            }
+            cleanupShots(directory, file)
+            mainHandler.post {
+                if (destroying) return@post
+                if (saved) {
+                    val copied = ClipboardHelper.copyImage(this, file)
+                    toast(if (copied) "已复制 ${target.width} × ${target.height}" else "写入剪贴板失败")
+                } else {
+                    toast("复制截图失败")
                 }
             }
         }
@@ -701,6 +825,8 @@ class FloatingBallService : Service() {
         selectionOverlay = null
         fullscreenFeedbackOverlay?.dismiss()
         fullscreenFeedbackOverlay = null
+        fullscreenEditorOverlay?.dismiss()
+        fullscreenEditorOverlay = null
         allSlots.forEach { removeBall(it) }
         captureController?.shutdown()
         captureController = null

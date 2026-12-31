@@ -172,6 +172,7 @@ class MainActivity : ComponentActivity() {
                             snackbarHostState.showSnackbar("已恢复默认目录 ${ScreenshotSaver.DEFAULT_DISPLAY_PATH}")
                         }
                     },
+                    onFullscreenEditBeforeSave = viewModel::setFullscreenEditBeforeSave,
                     onSPenOnly = viewModel::setSPenOnly,
                     onAutoRepairToggle = viewModel::setAutoRepairEnabled,
                     onOpenOverlay = openOverlaySettings,

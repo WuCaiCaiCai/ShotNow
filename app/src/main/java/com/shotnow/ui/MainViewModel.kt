@@ -39,6 +39,7 @@ data class MainUiState(
     val saveDirUri: String? = null,
     val saveDirLabel: String = ScreenshotSaver.DEFAULT_DISPLAY_PATH,
     val saveDirPermissionValid: Boolean = true,
+    val fullscreenEditBeforeSave: Boolean = false,
 ) {
     val anyRunning: Boolean
         get() = regionBallRunning || fullscreenBallRunning
@@ -103,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             saveDirUri = saveDirUri,
             saveDirLabel = saveDirLabel,
             saveDirPermissionValid = saveDirValid,
+            fullscreenEditBeforeSave = ShotPrefs.fullscreenEditBeforeSave(app),
         )
     }
 
@@ -218,6 +220,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSPenOnly(value: Boolean) {
         ShotPrefs.setSPenOnly(getApplication(), value)
         _uiState.update { it.copy(sPenOnly = value) }
+    }
+
+    fun setFullscreenEditBeforeSave(value: Boolean) {
+        ShotPrefs.setFullscreenEditBeforeSave(getApplication(), value)
+        _uiState.update { it.copy(fullscreenEditBeforeSave = value) }
     }
 
     fun setBallOpacity(value: Int) {

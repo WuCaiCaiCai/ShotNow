@@ -102,6 +102,7 @@ fun MainScreen(
     onThemeColor: (String) -> Unit,
     onPickSaveDir: () -> Unit,
     onResetSaveDir: () -> Unit,
+    onFullscreenEditBeforeSave: (Boolean) -> Unit,
     onSPenOnly: (Boolean) -> Unit,
     onAutoRepairToggle: (Boolean) -> Unit,
     onOpenOverlay: () -> Unit,
@@ -156,6 +157,7 @@ fun MainScreen(
                     state = state,
                     onPickSaveDir = onPickSaveDir,
                     onResetSaveDir = onResetSaveDir,
+                    onFullscreenEditBeforeSave = onFullscreenEditBeforeSave,
                 )
                 SectionLabel("外观")
                 AppearanceSection(
@@ -473,6 +475,7 @@ private fun SaveSection(
     state: MainUiState,
     onPickSaveDir: () -> Unit,
     onResetSaveDir: () -> Unit,
+    onFullscreenEditBeforeSave: (Boolean) -> Unit,
 ) {
     val isCustom = state.saveDirUri != null
     val subtitle = when {
@@ -487,6 +490,18 @@ private fun SaveSection(
     }
 
     Column {
+        SwitchRow(
+            title = "截图后编辑再保存",
+            subtitle = if (state.fullscreenEditBeforeSave) {
+                "底部弹出编辑栏，可裁剪、复制、删除后再保存"
+            } else {
+                "关闭时点球直接保存全屏截图"
+            },
+            checked = state.fullscreenEditBeforeSave,
+            enabled = true,
+            onCheckedChange = onFullscreenEditBeforeSave,
+        )
+        HorizontalDivider(color = Divider)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -943,6 +958,7 @@ private fun MainScreenPreview() {
             onThemeColor = {},
             onPickSaveDir = {},
             onResetSaveDir = {},
+            onFullscreenEditBeforeSave = {},
             onSPenOnly = {},
             onAutoRepairToggle = {},
             onOpenOverlay = {},
