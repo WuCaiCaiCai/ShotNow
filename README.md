@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.svg" width="84" height="84" alt="ShotNow" />
+
 # ShotNow
 
 Android 双悬浮球截图工具：区域框选即刻复制，全屏点击即刻保存。
