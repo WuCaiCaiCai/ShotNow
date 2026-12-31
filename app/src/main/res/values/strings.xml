@@ -3,4 +3,6 @@
     <string name="app_name">ShotNow</string>
     <string name="accessibility_label">ShotNow 截图服务</string>
     <string name="accessibility_description">用于截取屏幕并复制到剪贴板。只会响应悬浮球的截图操作，不读取屏幕上的文字或其他内容。</string>
+    <string name="tile_region_label">区域截图球</string>
+    <string name="tile_fullscreen_label">全屏截图球</string>
 </resources>

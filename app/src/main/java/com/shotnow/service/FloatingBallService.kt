@@ -38,6 +38,7 @@ import com.shotnow.settings.ShotPrefs
 import com.shotnow.settings.ThemeColors
 import com.shotnow.state.AppState
 import com.shotnow.storage.ScreenshotSaver
+import com.shotnow.tile.BaseBallTileService
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -214,6 +215,7 @@ class FloatingBallService : Service() {
     private fun syncRunningState() {
         AppState.setRegionBallRunning(regionSlot.isActive)
         AppState.setFullscreenBallRunning(fullscreenSlot.isActive)
+        BaseBallTileService.requestAllTilesUpdate(this)
     }
 
     private fun startAsForeground() {
@@ -705,6 +707,7 @@ class FloatingBallService : Service() {
         ioExecutor.shutdown()
         AppState.setRegionBallRunning(false)
         AppState.setFullscreenBallRunning(false)
+        BaseBallTileService.requestAllTilesUpdate(this)
         super.onDestroy()
     }
 
